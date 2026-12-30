@@ -11,7 +11,9 @@
   header b{display:block;font-size:19px}
   small{color:#667;font-size:13px}
   .view{position:relative}
-  #cam{width:100%;min-height:200px;background:#000;border-radius:18px;overflow:hidden}
+  #cam{position:relative;height:40vh;min-height:220px;background:#000;border-radius:18px;overflow:hidden}
+  video{width:100%;height:100%;object-fit:cover}
+  #cam::after{content:"";position:absolute;left:8%;right:8%;top:32%;bottom:32%;border:3px solid #fff;border-radius:12px}
   #toast{position:absolute;left:10px;right:10px;top:10px;z-index:5;background:#fff;border-radius:14px;padding:10px;display:flex;gap:10px;align-items:center;font-weight:700}
   #msg{text-align:center;font-size:14px;color:#667}
   button{font:inherit;border:0;background:none;color:inherit}
@@ -34,10 +36,10 @@
 <h3 id="count">이번에 넣은 책 0권</h3>
 <ul id="list"></ul>
 <a id="go" class="go off" target="_top">다 넣었어요 · 0권</a>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/barcode-detector@3.0.1/dist/iife/index.min.js"></script>
 <script>
 // 예스24 조회 주소 (lookup.gs를 배포한 /exec 주소). 비워 두면 Google 도서에서 찾음
-const LOOKUP_URL = 'https://script.google.com/macros/s/AKfycbzSASoTwadKrtk316Z0FZgzBUbDosf-6R0SMkOfb3o-lD8U99-5_v243uLt7r5CIRzf/exec';
+const LOOKUP_URL = '';
 const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.search), found = [];
 let app = q.get('app') || '';
@@ -86,20 +88,36 @@ async function preview(code){
   $('toast').replaceChildren(cover(code), t); $('toast').hidden = false;
   clearTimeout(preview.timer); preview.timer = setTimeout(() => $('toast').hidden = true, 2500);
 }
+const video = document.createElement('video'), canvas = document.createElement('canvas');
+video.muted = true; video.playsInline = true;
+function add(code){
+  if (!/^97[89]\d{10}$/.test(code) || found.includes(code) || Date.now() - (removed[code] || 0) < 5000) return;
+  found.push(code); paint(); preview(code);
+  if (navigator.vibrate) navigator.vibrate(120);
+  $('msg').textContent = '다음 책을 비춰 주세요';
+}
+// 화면 가운데만 원본 해상도로 잘라서 읽음 (작은 바코드도 선명하고, 빠름)
+async function loop(detector){
+  const w = video.videoWidth, h = video.videoHeight;
+  if (w && !document.hidden) {
+    const sh = Math.round(Math.min(h, w * .6)), k = Math.min(1, 1280 / w);
+    canvas.width = Math.round(w * k); canvas.height = Math.round(sh * k);
+    canvas.getContext('2d').drawImage(video, 0, (h - sh) / 2, w, sh, 0, 0, canvas.width, canvas.height);
+    try { (await detector.detect(canvas)).forEach(x => add(x.rawValue)); } catch (e) {}
+  }
+  setTimeout(() => loop(detector), 60);
+}
 async function start(){
   $('retry').hidden = true;
-  if (!app) { $('msg').textContent = '기록장 앱의 "카메라로 스캔" 버튼으로 열어 주세요'; return; }
+  if (!app) { $('msg').textContent = '기록장 앱의 카메라 버튼으로 열어 주세요'; return; }
+  const Detector = (window.BarcodeDetectionAPI && window.BarcodeDetectionAPI.BarcodeDetector) || window.BarcodeDetector;
+  if (!Detector) { $('msg').textContent = '스캔 도구를 불러오지 못했어요. 새로고침해 주세요'; return; }
   try {
-    const scanner = new Html5Qrcode('cam', {formatsToSupport:[Html5QrcodeSupportedFormats.EAN_13], experimentalFeatures:{useBarCodeDetectorIfSupported:true}, verbose:false});
-    await scanner.start({facingMode:'environment'},
-      {fps:12, qrbox:(w, h) => ({width:Math.floor(w * .85), height:Math.floor(h * .5)}), videoConstraints:{facingMode:'environment', width:{ideal:1080}, height:{ideal:1080}, aspectRatio:{ideal:1}}},
-      code => {
-        if (!/^97[89]\d{10}$/.test(code) || found.includes(code) || Date.now() - (removed[code] || 0) < 5000) return;
-        found.push(code); paint(); preview(code);
-        if (navigator.vibrate) navigator.vibrate(120);
-        $('msg').textContent = found.length + '권 읽었어요. 다음 책을 비춰 주세요';
-      });
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment', width:{ideal:1920}, height:{ideal:1080}}});
+    try { await stream.getVideoTracks()[0].applyConstraints({advanced:[{focusMode:'continuous'}]}); } catch (e) {}
+    video.srcObject = stream; $('cam').replaceChildren(video); await video.play();
     $('msg').textContent = '책 뒤 ISBN 바코드를 네모 안에 비춰 주세요';
+    loop(new Detector({formats:['ean_13']}));
   } catch (e) {
     $('msg').textContent = '카메라를 켜지 못했어요. 브라우저에서 카메라 권한을 허용해 주세요';
     $('retry').hidden = false;
