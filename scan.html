@@ -2,16 +2,20 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>책 바코드 스캔</title>
 <style>
   :root{color-scheme:light dark}
-  body{font-family:sans-serif;margin:0;padding:12px;max-width:520px;margin:auto}
-  #cam{width:100%;min-height:220px;background:#000;border-radius:12px;overflow:hidden}
-  button,a.go{display:block;box-sizing:border-box;width:100%;padding:14px;margin-top:8px;font-size:17px;font-weight:700;text-align:center;border-radius:10px;border:1px solid #888;text-decoration:none}
-  a.go{background:#2f7d5b;color:#fff;border:0}
-  li{display:flex;justify-content:space-between;align-items:center;font-size:17px}
-  li button{width:auto;padding:6px 12px}
+  body{font-family:sans-serif;max-width:520px;margin:0 auto;padding:12px 12px 100px}
+  #cam{width:100%;min-height:200px;background:#000;border-radius:12px;overflow:hidden}
+  button{font-size:16px;font-weight:700;border-radius:10px;border:1px solid #888;padding:10px 14px}
+  #retry{width:100%}
+  ul{list-style:none;padding:0}
+  li{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #8884}
+  li span{flex:1;min-width:0;overflow-wrap:anywhere}
+  li button{flex:0 0 44px;height:44px;padding:0}
+  .go{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));max-width:520px;margin:auto;padding:16px;font-size:18px;font-weight:700;text-align:center;border-radius:12px;background:#2f7d5b;color:#fff;text-decoration:none}
+  .go.off{background:#777}
   [hidden]{display:none!important}
 </style>
 </head>
@@ -19,24 +23,38 @@
 <p id="msg" role="status">카메라를 켜는 중이에요</p>
 <div id="cam"></div>
 <button id="retry" hidden>카메라 다시 켜기</button>
+<h3 id="count">스캔한 책 0권</h3>
 <ul id="list"></ul>
-<a id="go" class="go" target="_top" hidden></a>
+<a id="go" class="go off" target="_top">스캔 완료</a>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.search), found = [];
 let app = q.get('app') || '';
 if (!app.startsWith('https://script.google.com/')) app = '';
+const titles = {}, removed = {};
 function paint(){
-  $('list').replaceChildren(...found.map(code => {
-    const li = document.createElement('li'), x = document.createElement('button');
-    li.textContent = code; x.textContent = '빼기';
-    x.onclick = () => { found.splice(found.indexOf(code), 1); paint(); };
-    li.append(x); return li;
+  $('list').replaceChildren(...found.map((code, i) => {
+    const li = document.createElement('li'), t = document.createElement('span'), x = document.createElement('button');
+    t.textContent = (i + 1) + '. ' + (titles[code] || 'ISBN ' + code);
+    x.textContent = '✕'; x.setAttribute('aria-label', '삭제');
+    x.onclick = () => { found.splice(found.indexOf(code), 1); removed[code] = Date.now(); paint(); };
+    li.append(t, x); return li;
   }));
-  $('go').hidden = !found.length || !app;
-  $('go').textContent = found.length + '권 등록하러 가기';
-  if (app) $('go').href = app + '?' + new URLSearchParams({isbns:found.join(','), child:q.get('child') || '', col:q.get('col') || '', d:q.get('d') || ''});
+  $('count').textContent = '스캔한 책 ' + found.length + '권';
+  const go = $('go'), ready = found.length && app;
+  go.classList.toggle('off', !ready);
+  go.textContent = ready ? '스캔 완료 (' + found.length + '권 등록)' : '스캔 완료';
+  if (ready) go.href = app + '?' + new URLSearchParams({isbns:found.join(','), child:q.get('child') || '', col:q.get('col') || '', d:q.get('d') || ''});
+  else go.removeAttribute('href');
+}
+// 미리보기 제목 (없으면 ISBN으로 두고, 등록할 때 YES24에서 불러옴)
+async function preview(code){
+  try {
+    const d = await (await fetch('https://www.googleapis.com/books/v1/volumes?q=isbn:' + code)).json();
+    const t = d.items && d.items[0].volumeInfo.title;
+    if (t) { titles[code] = t; paint(); }
+  } catch (e) {}
 }
 async function start(){
   $('retry').hidden = true;
@@ -44,10 +62,10 @@ async function start(){
   try {
     const scanner = new Html5Qrcode('cam', {formatsToSupport:[Html5QrcodeSupportedFormats.EAN_13], experimentalFeatures:{useBarCodeDetectorIfSupported:true}, verbose:false});
     await scanner.start({facingMode:'environment'},
-      {fps:12, qrbox:(w, h) => ({width:Math.floor(w * .85), height:Math.floor(h * .5)}), videoConstraints:{facingMode:'environment', width:{ideal:1920}, height:{ideal:1080}}},
+      {fps:12, qrbox:(w, h) => ({width:Math.floor(w * .85), height:Math.floor(h * .5)}), videoConstraints:{facingMode:'environment', width:{ideal:1080}, height:{ideal:1080}, aspectRatio:{ideal:1}}},
       code => {
-        if (!/^97[89]\d{10}$/.test(code) || found.includes(code)) return;
-        found.push(code); paint();
+        if (!/^97[89]\d{10}$/.test(code) || found.includes(code) || Date.now() - (removed[code] || 0) < 5000) return;
+        found.push(code); paint(); preview(code);
         if (navigator.vibrate) navigator.vibrate(120);
         $('msg').textContent = found.length + '권 읽었어요. 다음 책을 비춰 주세요';
       });
@@ -58,6 +76,7 @@ async function start(){
   }
 }
 $('retry').onclick = start;
+paint();
 start();
 </script>
 </body>
