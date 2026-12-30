@@ -39,7 +39,7 @@
 <script src="https://cdn.jsdelivr.net/npm/barcode-detector@3.0.1/dist/iife/index.min.js"></script>
 <script>
 // 예스24 조회 주소 (lookup.gs를 배포한 /exec 주소). 비워 두면 Google 도서에서 찾음
-const LOOKUP_URL = '';
+const LOOKUP_URL = 'https://script.google.com/macros/s/AKfycbzSASoTwadKrtk316Z0FZgzBUbDosf-6R0SMkOfb3o-lD8U99-5_v243uLt7r5CIRzf/exec';
 const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.search), found = [];
 let app = q.get('app') || '';
